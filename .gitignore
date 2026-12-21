@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+client/node_modules/
+server/node_modules/
+
+# Build outputs
+dist/
+client/dist/
+server/dist/
+*.tsbuildinfo
+
+# Environment & secrets
+.env
+server/.env
+client/.env
+*.local
+
+# Runtime dev persistence
+server/data-store.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
