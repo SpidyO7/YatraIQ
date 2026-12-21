@@ -1,5 +1,6 @@
 # YatraIQ — Smart Travel Intelligence Platform
 https://yatraiq-07.onrender.com
+
 A full-stack travel intelligence web application optimised for India, combining **predictive road traffic analytics**, **7-day railway reliability tracking**, **disruption monitoring**, and an **Emergency Alternative Journey Engine (`A → C → B` interchange recovery)**.
 
 > **Data Transparency Notice:** When external API credentials are not configured, YatraIQ runs in clearly labelled **Demo Mode** using sample datasets (`server/src/data/demoRoadData.ts` and `server/src/data/demoRailData.ts`). It never fabricates live NTES status or pretends demo data is real-time.
