@@ -2,6 +2,7 @@ import cors from 'cors';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { authRoutes } from './routes/authRoutes.js';
 import { emergencyRoutes } from './routes/emergencyRoutes.js';
@@ -44,9 +45,16 @@ app.use('/api/emergency', emergencyRoutes);
 app.use('/api', tripsRoutes);
 app.use('/api/auth', authRoutes);
 
-// Serve built client when running single-server production build
-const clientDist = path.resolve(process.cwd(), '../client/dist');
-if (fs.existsSync(clientDist)) {
+// Serve built client when running single-server production build (works from any cwd)
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const clientDistCandidates = [
+  path.resolve(__dirname, '../../client/dist'),
+  path.resolve(process.cwd(), '../client/dist'),
+  path.resolve(process.cwd(), 'client/dist'),
+];
+const clientDist = clientDistCandidates.find((p) => fs.existsSync(p));
+if (clientDist) {
   app.use(express.static(clientDist));
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api')) return next();

@@ -11,8 +11,16 @@ import type {
   TravelAlert,
   UserProfile,
 } from '../types';
+import { staticFallback } from './staticDemoEngine';
 
 const TOKEN_KEY = 'yatraiq_auth_token';
+const API_BASE = ((import.meta as unknown as { env?: { VITE_API_BASE_URL?: string } }).env?.VITE_API_BASE_URL || '').replace(/\/$/, '');
+
+class StaticHostUnavailableError extends Error {
+  constructor() {
+    super('Backend API not reachable (static host fallback)');
+  }
+}
 
 export function getAuthToken(): string | null {
   try {
@@ -39,28 +47,58 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   };
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const res = await fetch(`/api${path}`, { ...init, headers });
-  const data = await res.json().catch(() => ({}));
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/api${path}`, { ...init, headers });
+  } catch {
+    throw new StaticHostUnavailableError();
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    // Render Static Site / SPA rewrite returned index.html or plain 404 for /api/*
+    throw new StaticHostUnavailableError();
+  }
+
+  const data = await res.json().catch(() => null);
+  if (data === null) {
+    throw new StaticHostUnavailableError();
+  }
   if (!res.ok) {
     throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
   }
   return data as T;
 }
 
+async function withFallback<T>(apiCall: () => Promise<T>, fallbackCall: () => T): Promise<T> {
+  try {
+    return await apiCall();
+  } catch (err) {
+    if (err instanceof StaticHostUnavailableError) {
+      return fallbackCall();
+    }
+    throw err;
+  }
+}
+
 export const api = {
   getLocations: () =>
-    request<{
-      roadCities: Array<{ name: string; region: string }>;
-      roadCorridors: Array<{
-        corridorKey: string;
-        routeId: string;
-        origin: string;
-        destination: string;
-        highway: string;
-        distanceKm: number;
-      }>;
-      stations: Station[];
-    }>('/locations'),
+    withFallback(
+      () =>
+        request<{
+          roadCities: Array<{ name: string; region: string }>;
+          roadCorridors: Array<{
+            corridorKey: string;
+            routeId: string;
+            origin: string;
+            destination: string;
+            highway: string;
+            distanceKm: number;
+          }>;
+          stations: Station[];
+        }>('/locations'),
+      () => staticFallback.getLocations()
+    ),
 
   planJourney: (payload: {
     origin: string;
@@ -70,50 +108,75 @@ export const api = {
     mode: 'road' | 'train';
     preference?: 'fastest' | 'reliable' | 'least_congested' | 'low_toll';
   }) =>
-    request<{
-      mode: 'road' | 'train';
-      roadAnalysis?: TrafficAnalysis;
-      trainResults?: {
-        originStation: Station | null;
-        destinationStation: Station | null;
-        departureDate: string;
-        trains: TrainSummary[];
-        meta: { source: string; isDemo: boolean; lastUpdated: string; disclaimer?: string };
-      };
-    }>('/journeys/plan', { method: 'POST', body: JSON.stringify(payload) }),
+    withFallback(
+      () =>
+        request<{
+          mode: 'road' | 'train';
+          roadAnalysis?: TrafficAnalysis;
+          trainResults?: {
+            originStation: Station | null;
+            destinationStation: Station | null;
+            departureDate: string;
+            trains: TrainSummary[];
+            meta: { source: string; isDemo: boolean; lastUpdated: string; disclaimer?: string };
+          };
+        }>('/journeys/plan', { method: 'POST', body: JSON.stringify(payload) }),
+      () => staticFallback.planJourney(payload)
+    ),
 
-  getRoadRoutes: () => request<{ routes: RoadRoute[] }>('/traffic/routes'),
+  getRoadRoutes: () =>
+    withFallback(
+      () => request<{ routes: RoadRoute[] }>('/traffic/routes'),
+      () => staticFallback.getRoadRoutes()
+    ),
 
   getTrafficAnalysis: (routeId: string, date?: string, time?: string) => {
     const qs = new URLSearchParams();
     if (date) qs.set('date', date);
     if (time) qs.set('time', time);
-    return request<TrafficAnalysis>(`/traffic/${encodeURIComponent(routeId)}/analysis?${qs}`);
+    return withFallback(
+      () => request<TrafficAnalysis>(`/traffic/${encodeURIComponent(routeId)}/analysis?${qs}`),
+      () => staticFallback.getTrafficAnalysis(routeId, date, time)
+    );
   },
 
   getStations: (q?: string) =>
-    request<{ stations: Station[] }>(`/rail/stations${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+    withFallback(
+      () => request<{ stations: Station[] }>(`/rail/stations${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+      () => staticFallback.getStations(q)
+    ),
 
   searchTrains: (params: { q?: string; origin?: string; destination?: string }) => {
     const qs = new URLSearchParams();
     if (params.q) qs.set('q', params.q);
     if (params.origin) qs.set('origin', params.origin);
     if (params.destination) qs.set('destination', params.destination);
-    return request<{ trains: TrainSummary[]; meta: { lastUpdated: string; isDemo: boolean; source: string } }>(
-      `/rail/trains?${qs}`
+    return withFallback(
+      () =>
+        request<{ trains: TrainSummary[]; meta: { lastUpdated: string; isDemo: boolean; source: string } }>(
+          `/rail/trains?${qs}`
+        ),
+      () => staticFallback.searchTrains(params)
     );
   },
 
   getTrainPerformance: (trainNumber: string) =>
-    request<TrainPerformance>(`/rail/trains/${encodeURIComponent(trainNumber)}`),
+    withFallback(
+      () => request<TrainPerformance>(`/rail/trains/${encodeURIComponent(trainNumber)}`),
+      () => staticFallback.getTrainPerformance(trainNumber)
+    ),
 
   getDisruptions: (params?: { severity?: string; category?: string; trainNumber?: string }) => {
     const qs = new URLSearchParams();
     if (params?.severity) qs.set('severity', params.severity);
     if (params?.category) qs.set('category', params.category);
     if (params?.trainNumber) qs.set('trainNumber', params.trainNumber);
-    return request<{ disruptions: RailwayDisruption[]; meta: { lastUpdated: string; isDemo: boolean } }>(
-      `/rail/disruptions?${qs}`
+    return withFallback(
+      () =>
+        request<{ disruptions: RailwayDisruption[]; meta: { lastUpdated: string; isDemo: boolean } }>(
+          `/rail/disruptions?${qs}`
+        ),
+      () => staticFallback.getDisruptions(params)
     );
   },
 
@@ -123,35 +186,72 @@ export const api = {
     originalTrainNumber?: string;
     minTransferMinutes?: number;
   }) =>
-    request<EmergencySearchResponse>('/emergency/alternatives', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    withFallback(
+      () =>
+        request<EmergencySearchResponse>('/emergency/alternatives', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
+      () => staticFallback.findEmergencyAlternatives(payload)
+    ),
 
-  getTrips: () => request<{ trips: SavedTrip[]; isDemo: boolean }>('/trips'),
+  getTrips: () =>
+    withFallback(
+      () => request<{ trips: SavedTrip[]; isDemo: boolean }>('/trips'),
+      () => staticFallback.getTrips()
+    ),
   saveTrip: (trip: Omit<SavedTrip, 'id' | 'userId' | 'createdAt' | 'updatedAt'>) =>
-    request<{ trip: SavedTrip }>('/trips', { method: 'POST', body: JSON.stringify(trip) }),
+    withFallback(
+      () => request<{ trip: SavedTrip }>('/trips', { method: 'POST', body: JSON.stringify(trip) }),
+      () => staticFallback.saveTrip(trip)
+    ),
   updateTrip: (id: string, patch: Partial<Pick<SavedTrip, 'monitoringEnabled' | 'status' | 'notes'>>) =>
-    request<{ trip: SavedTrip }>(`/trips/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    }),
+    withFallback(
+      () =>
+        request<{ trip: SavedTrip }>(`/trips/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        }),
+      () => staticFallback.updateTrip(id, patch)
+    ),
   deleteTrip: (id: string) =>
-    request<{ ok: boolean }>(`/trips/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    withFallback(
+      () => request<{ ok: boolean }>(`/trips/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+      () => staticFallback.deleteTrip(id)
+    ),
 
-  getAlerts: () => request<{ alerts: TravelAlert[]; isDemo: boolean }>('/alerts'),
+  getAlerts: () =>
+    withFallback(
+      () => request<{ alerts: TravelAlert[]; isDemo: boolean }>('/alerts'),
+      () => staticFallback.getAlerts()
+    ),
   markAlertRead: (id: string) =>
-    request<{ alert: TravelAlert }>(`/alerts/${encodeURIComponent(id)}/read`, { method: 'PATCH' }),
-  markAllAlertsRead: () => request<{ ok: boolean }>('/alerts/read-all', { method: 'POST' }),
+    withFallback(
+      () => request<{ alert: TravelAlert }>(`/alerts/${encodeURIComponent(id)}/read`, { method: 'PATCH' }),
+      () => staticFallback.markAlertRead(id)
+    ),
+  markAllAlertsRead: () =>
+    withFallback(
+      () => request<{ ok: boolean }>('/alerts/read-all', { method: 'POST' }),
+      () => staticFallback.markAllAlertsRead()
+    ),
 
   getProviders: () =>
-    request<{
-      providers: ProviderStatus[];
-      analyticsPipeline: { pythonModule: string; databaseSchema: string };
-      serverTime: string;
-    }>('/system/providers'),
+    withFallback(
+      () =>
+        request<{
+          providers: ProviderStatus[];
+          analyticsPipeline: { pythonModule: string; databaseSchema: string };
+          serverTime: string;
+        }>('/system/providers'),
+      () => staticFallback.getProviders()
+    ),
 
-  getMe: () => request<{ user: UserProfile; isDemoAccount: boolean }>('/auth/me'),
+  getMe: () =>
+    withFallback(
+      () => request<{ user: UserProfile; isDemoAccount: boolean }>('/auth/me'),
+      () => staticFallback.getMe()
+    ),
   login: (email: string, password: string) =>
     request<{ token: string; user: UserProfile }>('/auth/login', {
       method: 'POST',
@@ -163,7 +263,10 @@ export const api = {
       body: JSON.stringify({ fullName, email, password }),
     }),
   updateProfile: (patch: Partial<Pick<UserProfile, 'fullName' | 'preferredMode' | 'alertsEnabled'>>) =>
-    request<{ user: UserProfile }>('/auth/profile', { method: 'PATCH', body: JSON.stringify(patch) }),
+    withFallback(
+      () => request<{ user: UserProfile }>('/auth/profile', { method: 'PATCH', body: JSON.stringify(patch) }),
+      () => ({ user: { ...staticFallback.getMe().user, ...patch } })
+    ),
 };
 
 export function formatDuration(minutes: number): string {

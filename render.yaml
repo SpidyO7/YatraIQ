@@ -1,0 +1,17 @@
+# Render Blueprint — Full-Stack Web Service (serves React SPA + Express /api/*)
+# Deploy at https://render.com/deploy or connect this repo as a Blueprint.
+services:
+  - type: web
+    name: yatraiq
+    runtime: node
+    plan: free
+    buildCommand: npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATA_MODE
+        value: demo
+      - key: SESSION_SECRET
+        generateValue: true

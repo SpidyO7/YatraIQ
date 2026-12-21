@@ -85,6 +85,20 @@ The Express server automatically serves `client/dist` alongside `/api/*` on `htt
 - **Railway:** `12346` Saraighat Express (`GHY → HWH`) or `12302` Howrah Rajdhani (`NDLS → HWH`)
 - **Emergency Engine:** Click `FIND ALTERNATIVE JOURNEY` on `12346` to inspect `NJP` / `MLDT` interchange recovery options!
 
+## Deploying to Render
+
+### Option A — Full-Stack Web Service (Recommended, uses `render.yaml`)
+1. On Render, click **New → Blueprint** (or **Web Service**) and connect `https://github.com/SpidyO7/YatraIQ`.
+2. Build Command: `npm run build`
+3. Start Command: `npm start`
+4. Health Check Path: `/api/health`
+
+### Option B — Static Site
+1. Root Directory: *(leave blank)*
+2. Build Command: `npm run build:client` *(or `npm run build`)*
+3. Publish Directory: `client/dist`
+> When hosted as a static site without `/api/*`, YatraIQ automatically activates its clearly labelled browser demo engine (`localStorage` persistence for My Trips).
+
 ## Connecting Live APIs & PostgreSQL
 
 Copy `.env.example` to `server/.env` and set:
